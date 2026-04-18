@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IoT Weather Control Center</title>
+
+<script src="https://www.gstatic.com/charts/loader.js"></script>
+
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600&display=swap');
+
+:root{
+  --bg:#0b0f1a;
+  --card:rgba(255,255,255,0.06);
+  --border:rgba(255,255,255,0.12);
+  --text:#ffffff;
+  --accent:#00e5ff;
+}
+
+body.light{
+  --bg:#f5f7fb;
+  --card:white;
+  --border:#ddd;
+  --text:#111;
+  --accent:#0077ff;
+}
+
+body{
+  margin:0;
+  font-family:Inter;
+  background:var(--bg);
+  color:var(--text);
+  transition:0.3s;
+}
+
+/* HEADER */
+header{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  padding:15px 20px;
+  background:var(--card);
+  backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--border);
+}
+
+/* GRID */
+.grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+  gap:15px;
+  padding:15px;
+}
+
+/* GLASS CARD */
+.card{
+  background:var(--card);
+  border:1px solid var(--border);
+  border-radius:16px;
+  padding:15px;
+  backdrop-filter:blur(12px);
+  box-shadow:0 10px 30px rgba(0,0,0,0.3);
+  text-align:center;
+}
+
+/* TITLES */
+h3{
+  margin:5px 0;
+  font-weight:500;
+}
+
+/* ALERT TOAST */
+#toast{
+  position:fixed;
+  top:20px;
+  right:20px;
+  padding:12px 18px;
+  border-radius:10px;
+  color:white;
+  display:none;
+  z-index:999;
+  font-weight:500;
+}
+
+/* COLORS */
+.toast-red{background:#ff3b30;}
+.toast-yellow{background:#ff9500;}
+.toast-blue{background:#007aff;}
+.toast-green{background:#34c759;}
+
+/* TABLE */
+table{
+  width:100%;
+  border-collapse:collapse;
+  font-size:13px;
+}
+
+th,td{
+  padding:10px;
+  text-align:center;
+  border-bottom:1px solid var(--border);
+}
+
+th{
+  opacity:0.8;
+}
+
+/* MOBILE */
+@media(max-width:600px){
+  .grid{grid-template-columns:1fr;}
+}
+button{
+  background:var(--accent);
+  border:none;
+  padding:8px 14px;
+  border-radius:20px;
+  color:white;
+}
+</style>
+</head>
+
+<body>
+
+<div id="toast"></div>
+
+<header>
+<h2>🌡 IoT Weather Control Center</h2>
+<button onclick="toggleTheme()">Theme</button>
+</header>
+
+<!-- GAUGES -->
+<div class="grid">
+  <div class="card"><div id="temp"></div><h3>Temperature</h3></div>
+  <div class="card"><div id="hum"></div><h3>Humidity</h3></div>
+  <div class="card"><div id="air"></div><h3>Air Quality</h3></div>
+  <div class="card"><div id="rain"></div><h3>Rain</h3></div>
+</div>
+
+<!-- CHART -->
+<div class="card" style="margin:15px;">
+<h3>Live Sensor Trends</h3>
+<div id="chart" style="height:400px;"></div>
+</div>
+
+<!-- TABLE -->
+<div class="card" style="margin:15px;">
+<h3>Latest Data (Live Feed)</h3>
+<table>
+<thead>
+<tr>
+<th>Time</th>
+<th>Temp</th>
+<th>Hum</th>
+<th>Air</th>
+<th>Rain</th>
+</tr>
+</thead>
+<tbody id="tbody"></tbody>
+</table>
+</div>
+
+<script>
+google.charts.load('current',{packages:['gauge','corechart']});
+
+/* ================= SOCKET ================= */
+const ws = new WebSocket("wss://YOUR-SERVER-URL");
+
+let tempG,humG,airG,rainG;
+let historyTemp=[];
+
+/* ALERT */
+function toast(msg,type){
+  let t=document.getElementById("toast");
+  t.innerText=msg;
+  t.className=type;
+  t.style.display="block";
+  setTimeout(()=>t.style.display="none",2500);
+}
+
+/* UPDATE DASHBOARD */
+ws.onmessage = (event)=>{
+
+let d = JSON.parse(event.data);
+
+updateGauges(d);
+updateChart(d);
+updateTable(d);
+checkAlerts(d);
+};
+
+/* GAUGES */
+function updateGauges(d){
+
+tempG=tempG||new google.visualization.Gauge(document.getElementById('temp'));
+humG=humG||new google.visualization.Gauge(document.getElementById('hum'));
+airG=airG||new google.visualization.Gauge(document.getElementById('air'));
+rainG=rainG||new google.visualization.Gauge(document.getElementById('rain'));
+
+tempG.draw(google.visualization.arrayToDataTable([['L','V'],['T',d.temp]]),
+{redFrom:50,greenFrom:0,greenTo:35,yellowFrom:35,yellowTo:50});
+
+humG.draw(google.visualization.arrayToDataTable([['L','V'],['H',d.hum]]),
+{redFrom:60,yellowFrom:50,greenFrom:0,greenTo:50});
+
+airG.draw(google.visualization.arrayToDataTable([['L','V'],['A',d.air]]),
+{min:0,max:1000,greenFrom:0,greenTo:300,yellowFrom:300,yellowTo:700,redFrom:700});
+
+rainG.draw(google.visualization.arrayToDataTable([['L','V'],['R',d.rain]]),
+{greenFrom:0,greenTo:1500,yellowFrom:1500,yellowTo:3000,redFrom:3000});
+}
+
+/* CHART */
+function updateChart(d){
+
+historyTemp.push(d.temp);
+if(historyTemp.length>20) historyTemp.shift();
+
+let data=new google.visualization.DataTable();
+data.addColumn('number','X');
+data.addColumn('number','Temp');
+
+historyTemp.forEach((v,i)=>{
+data.addRow([i,v]);
+});
+
+let chart=new google.visualization.LineChart(document.getElementById('chart'));
+chart.draw(data,{
+legend:{position:'none'},
+colors:['#00e5ff']
+});
+}
+
+/* TABLE */
+function updateTable(d){
+
+let row=document.createElement("tr");
+row.innerHTML=`
+<td>${new Date().toLocaleTimeString()}</td>
+<td>${d.temp}</td>
+<td>${d.hum}</td>
+<td>${d.air}</td>
+<td>${d.rain}</td>
+`;
+
+let t=document.getElementById("tbody");
+t.prepend(row);
+
+if(t.children.length>10) t.removeChild(t.lastChild);
+}
+
+/* ALERTS */
+function checkAlerts(d){
+
+if(d.temp>50) toast("🔥 HIGH TEMP", "toast-red");
+if(d.air>150) toast("⚠ AIR QUALITY BAD", "toast-yellow");
+if(d.hum>60) toast("💧 HUMIDITY HIGH", "toast-blue");
+if(d.rain<3500) toast("🌧 RAIN DETECTED", "toast-green");
+}
+
+/* THEME */
+function toggleTheme(){
+document.body.classList.toggle("light");
+}
+</script>
+
+</body>
+</html>
